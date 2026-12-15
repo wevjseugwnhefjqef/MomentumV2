@@ -68,7 +68,10 @@ export function freshState() {
       sleepTarget: 8,
       supplements: ['Creatine', 'Vitamin D3', 'Fish oil'],
       shifts: { enabled: false, days: [], start: '15:00', end: '23:30' },
-      aiModel: 'claude-haiku-5-5', // AI meal scan model (your API key is stored separately)
+      aiModel: 'claude-haiku-5-5', // AI model for meal scan and food check (your API key is stored separately)
+      theme: 'violet', // colorway: violet | ocean | ember
+      restTimer: false, // rest timer between sets (off by default; turn on in Settings)
+      aiFoodCheck: true, // AI daily food check runs on its own when you log food (needs your API key)
     },
     exercises: STARTER_EXERCISES.map(([name, primary, secondary, bodyweight]) => (
       { id: uid(), name, primary, secondary, bodyweight: !!bodyweight }
@@ -83,6 +86,8 @@ export function freshState() {
     journal: {}, // { 'YYYY-MM-DD': 'text' }
     goals: [],
     grocery: [],
+    recoveryOverrides: {}, // muscles you marked as resting or ready by hand
+    foodChecks: {}, // the AI's daily food check, one per day
   };
 }
 
@@ -123,6 +128,7 @@ export const ui = {
   goalFilter: 'all',
   strengthEx: null,
   showAllHistory: false,
+  gymMonth: null,
 };
 
 let saveTimer = null;

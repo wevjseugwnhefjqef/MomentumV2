@@ -4,7 +4,7 @@
 import { state, ui, commit, refresh } from '../store.js';
 import * as L from '../logic.js';
 import { esc, fmtShort, fmtDay, num, uid, parseNum } from '../util.js';
-import { on, openSheet, closeSheet, refreshSheet, sheetHead, confirmSheet, toast, bar, chips } from '../ui.js';
+import { on, openSheet, closeSheet, refreshSheet, sheetHead, confirmSheet, toast, bar, ring, chips } from '../ui.js';
 import { I } from '../icons.js';
 
 const KINDS = {
@@ -25,23 +25,22 @@ export function renderGoals() {
   const featured = filtered.find((g) => g.kind === 'weight') || filtered[0];
   const rest = filtered.filter((g) => g !== featured);
 
-  return `<div class="stack">
-    <header class="row between">
-      <div class="col"><h1 class="h1">Goals</h1>
-        <span class="sub">${active.length} active${finishedThisMonth ? ` · ${finishedThisMonth} finished this month` : ''}</span></div>
-      <button class="pill solid tall" data-act="goal-new">${I.plus}New goal</button>
+  return `<div class="page">
+    <header class="page-head">
+      <div class="col"><span class="greet">${active.length} active${finishedThisMonth ? ` · ${finishedThisMonth} finished this month` : ''}</span><h1 class="h1">Goals</h1></div>
+      <button class="add-round" data-act="goal-new" aria-label="New goal" style="width:40px;height:40px;border-radius:20px">${I.plus}</button>
     </header>
-    <div class="chips" role="group" aria-label="Filter goals">
-      ${[['all', 'All'], ['fitness', 'Fitness'], ['life', 'Life']].map(([v, l]) => `<button class="chip small ${ui.goalFilter === v ? 'on solid' : ''}" data-act="goal-filter" data-v="${v}" aria-pressed="${ui.goalFilter === v}">${l}</button>`).join('')}
+    <div class="utabs" role="tablist" aria-label="Filter goals">
+      ${[['all', 'All'], ['fitness', 'Fitness'], ['life', 'Life']].map(([v, l]) => `<button class="utab ${ui.goalFilter === v ? 'on' : ''}" role="tab" data-act="goal-filter" data-v="${v}" aria-selected="${ui.goalFilter === v}">${l}</button>`).join('')}
     </div>
     ${!active.length ? emptyState() : ''}
     ${featured ? featuredCard(featured) : active.length ? `<p class="empty card">No ${ui.goalFilter} goals yet.</p>` : ''}
     ${rest.length ? `<section class="card list-card" aria-label="Goals">${rest.map(goalRow).join('')}</section>` : ''}
-    ${finished.length ? `<section class="card" aria-label="Finished goals">
-      <h2 class="h2 card-head">Finished</h2>
-      <div class="list">${finished.slice(0, 10).map((g) => `<button class="agenda-row as-btn" data-act="goal-open" data-id="${g.id}">
-        <span class="check on" aria-hidden="true">${I.check}</span>
-        <span class="col grow left"><span class="t-title">${esc(g.title)}</span><span class="t-meta">Finished ${esc(fmtShort(dateOf(g.completedAt)))}</span></span></button>`).join('')}</div>
+    ${finished.length ? `<section class="sec" aria-label="Finished goals">
+      <div class="sec-head"><h2 class="h2">Finished</h2><span class="sub">${finished.length}</span></div>
+      <div class="card list list-card">${finished.slice(0, 10).map((g) => `<button class="agenda-row as-btn" data-act="goal-open" data-id="${g.id}">
+        <span class="check sm on" aria-hidden="true">${I.check}</span>
+        <span class="col grow left min0"><span class="t-title">${esc(g.title)}</span><span class="t-meta">Finished ${esc(fmtShort(dateOf(g.completedAt)))}</span></span></button>`).join('')}</div>
     </section>` : ''}
   </div>`;
 }
@@ -88,9 +87,12 @@ function goalRow(g) {
   const p = L.goalProgress(g);
   const color = g.kind === 'checklist' ? 'var(--green-text)' : g.kind === 'weekly' ? 'var(--blue)' : 'var(--accent)';
   return `<button class="goal-row as-btn" data-act="goal-open" data-id="${g.id}">
-    <span class="row between baseline gap12"><span class="t-title">${esc(g.title)}</span><span class="num-sm muted nowrap">${esc(p.text)}</span></span>
-    ${p.weekly ? weekDots(p) : bar(p.pct, color)}
-    <span class="t-meta">${p.done ? 'Goal reached · tap to mark it finished' : esc(p.sub)}</span>
+    <span class="row gap12">
+      <span class="ring-wrap">${ring(p.pct, 44, 5, color)}<span class="ring-center" style="font-size:11px">${Math.round(Math.min(1, p.pct || 0) * 100)}%</span></span>
+      <span class="col grow left min0"><span class="t-title clamp2">${esc(g.title)}</span>
+        <span class="t-meta">${p.done ? 'Goal reached · tap to mark it finished' : esc(p.sub)}</span></span>
+      <span class="num-sm muted nowrap">${esc(p.text)}</span>
+    </span>
   </button>`;
 }
 

@@ -1,32 +1,29 @@
-// views/food.js — food log, saved foods, barcode scanning and the grocery list.
+// views/food.js — food log (with the AI daily food check), saved foods, barcode scanning and the grocery list.
 
 import { state, ui, commit, refresh } from '../store.js';
 import * as L from '../logic.js';
-import { esc, fmtDay, num, uid, parseNum, addDays } from '../util.js';
-import { on, openSheet, closeSheet, refreshSheet, sheetHead, confirmSheet, toast, bar, sheetRoot } from '../ui.js';
+import { esc, fmtDay, num, uid, parseNum, addDays, keyOf } from '../util.js';
+import { on, openSheet, closeSheet, refreshSheet, sheetHead, confirmSheet, toast, bar, ring, sheetRoot } from '../ui.js';
 import { I } from '../icons.js';
+import { getKey } from '../ai.js';
+import { autoCheck, runCheck, savedCheck, checkStatus } from '../foodcheck.js';
 
 export function renderFood() {
-  const seg = `<div class="seg" role="tablist">
-    <button class="seg-btn ${ui.foodSeg === 'log' ? 'on' : ''}" role="tab" aria-selected="${ui.foodSeg === 'log'}" data-act="food-seg" data-v="log">Log</button>
-    <button class="seg-btn ${ui.foodSeg === 'grocery' ? 'on' : ''}" role="tab" aria-selected="${ui.foodSeg === 'grocery'}" data-act="food-seg" data-v="grocery">Groceries${state.grocery.filter((g) => !g.done).length ? ` · ${state.grocery.filter((g) => !g.done).length}` : ''}</button>
-  </div>`;
-  return `<div class="stack">
-    <header class="row between"><h1 class="h1">Food</h1></header>
-    ${seg}
-    ${ui.foodSeg === 'grocery' ? groceryView() : logView()}
-  </div>`;
+  if (ui.foodSeg === 'grocery') {
+    return `<div class="page">
+      <header class="page-head">
+        <div class="row gap12"><button class="icon-btn" data-act="food-seg" data-v="log" aria-label="Back to food log">${I.chevL}</button>
+        <h1 class="h1">Groceries</h1></div>
+      </header>
+      ${groceryView()}
+    </div>`;
+  }
+  return logView();
 }
 
 /* ---------- Log ---------- */
 
-function calText(cal) {
-  const g = state.settings.calorieGoal, type = state.settings.goalType;
-  const diff = Math.round(g - cal);
-  if (type === 'cut') return diff >= 0 ? `${num(diff)} left` : `${num(-diff)} over`;
-  if (type === 'bulk') return diff > 0 ? `${num(diff)} to go` : `Goal hit${diff < 0 ? ` · +${num(-diff)}` : ''}`;
-  return Math.abs(diff) <= g * 0.1 ? 'On target' : diff > 0 ? `${num(diff)} to go` : `${num(-diff)} over`;
-}
+const PART_ORDER = ['Earlier', 'Morning', 'Afternoon', 'Evening', 'Late night', 'Added later'];
 
 function logView() {
   const t = L.today();
@@ -34,41 +31,107 @@ function logView() {
   const tot = L.foodTotals(d);
   const s = state.settings;
   const over = s.goalType === 'cut' && tot.cal > s.calorieGoal;
-  const pLeft = Math.round(s.proteinGoal - tot.p);
+  const left = Math.round(s.calorieGoal - tot.cal);
   const entries = L.foodOn(d);
-  return `
-    <div class="row between date-nav">
-      <button class="icon-btn sm" data-act="food-day" data-d="-1" aria-label="Previous day">${I.chevL}</button>
-      <span class="h3">${d === t ? 'Today' : d === addDays(t, -1) ? 'Yesterday' : esc(fmtDay(d))}</span>
-      <button class="icon-btn sm" data-act="food-day" data-d="1" aria-label="Next day" ${d >= t ? 'disabled' : ''}>${I.chevR}</button>
-    </div>
-    <section class="card stack" aria-label="Totals">
-      <div class="row between baseline"><span class="col"><span class="small strong">Calories</span>
-        <span class="big-num">${num(tot.cal)}<small> / ${num(s.calorieGoal)}</small></span></span>
-        <span class="sub ${over ? 'red' : ''}">${calText(tot.cal)}</span></div>
-      ${bar(tot.cal / s.calorieGoal, over ? 'var(--red)' : 'var(--accent)', 'thick')}
-      <div class="row between baseline"><span class="small strong">Protein</span>
-        <span class="num-sm">${num(tot.p)} / ${num(s.proteinGoal)} g · <span class="${pLeft <= 0 ? 'green' : ''}">${pLeft > 0 ? `${num(pLeft)} g to go` : 'goal hit'}</span></span></div>
-      ${bar(tot.p / s.proteinGoal, 'var(--blue)', 'thick')}
-      <div class="row gap16 small"><span>Carbs ${num(tot.c)} g</span><span>Fat ${num(tot.f)} g</span></div>
+  const toBuy = state.grocery.filter((g) => !g.done).length;
+  const dayLabel = d === t ? 'Today' : d === addDays(t, -1) ? 'Yesterday' : fmtDay(d);
+  const macro = (label, val, goal, color, unit = 'g') => `<div class="stack xs">
+      <div class="kv"><span>${label}</span><strong>${num(val)}${goal ? ` / ${num(goal)}` : ''} ${unit}</strong></div>
+      ${goal ? bar(val / goal, color) : ''}</div>`;
+
+  // Group by when it was logged
+  const groups = {};
+  for (const e of entries) {
+    const part = e.time && keyOf(new Date(e.time)) !== e.date ? 'Added later' : L.mealPart(e);
+    (groups[part] = groups[part] || []).push(e);
+  }
+  const parts = PART_ORDER.filter((p) => groups[p]);
+
+  autoCheck(d);
+  return `<div class="page">
+    <header class="page-head">
+      <div class="col"><span class="greet">${esc(dayLabel === 'Today' ? fmtDay(d) : 'Food log')}</span><h1 class="h1">Food</h1></div>
+      <div class="row gap6">
+        <span class="date-pill">
+          <button data-act="food-day" data-d="-1" aria-label="Previous day">${I.chevL}</button>
+          <span>${esc(dayLabel)}</span>
+          <button data-act="food-day" data-d="1" aria-label="Next day" ${d >= t ? 'disabled' : ''}>${I.chevR}</button>
+        </span>
+        <button class="icon-btn plain rel" data-act="food-seg" data-v="grocery" aria-label="Grocery list${toBuy ? `, ${toBuy} to buy` : ''}">${I.cart}${toBuy ? `<span class="count-badge">${toBuy}</span>` : ''}</button>
+      </div>
+    </header>
+
+    <section class="card row gap16" aria-label="Totals">
+      <div class="ring-wrap">${ring(tot.cal / s.calorieGoal, 112, 10, over ? 'var(--red)' : left <= 0 ? 'var(--green-text)' : 'var(--accent)')}
+        <span class="ring-center col center" style="gap:0"><span class="big-num" style="font-size:24px">${left > 0 ? num(left) : s.goalType === 'bulk' ? num(tot.cal) : num(-left)}</span>
+        <span class="small">${left > 0 ? (s.goalType === 'cut' ? 'kcal left' : 'kcal to go') : s.goalType === 'bulk' ? 'goal hit' : left === 0 ? 'on target' : 'kcal over'}</span></span></div>
+      <div class="macro-bars">
+        <div class="kv"><span>Calories</span><strong>${num(tot.cal)} / ${num(s.calorieGoal)}</strong></div>
+        ${macro('Protein', tot.p, s.proteinGoal, 'var(--blue)')}
+        <div class="row gap12 small"><span>Carbs ${num(tot.c)} g</span><span>Fat ${num(tot.f)} g</span></div>
+      </div>
     </section>
-    <div class="grid3 food-actions">
-      <button class="tile-btn" data-act="add-food" data-date="${d}">${I.plus}<span>Add food</span></button>
-      <label class="tile-btn accent">${I.camera}<span>Scan meal</span>
+
+    <div class="food-actions-row">
+      <label class="btn file-btn">${I.camera}Scan meal
         <input type="file" accept="image/*" data-ch="meal-photo" data-date="${d}" class="vh-input"></label>
-      <button class="tile-btn" data-act="scan" data-date="${d}">${I.scan}<span>Barcode</span></button>
+      <button class="sq-btn" data-act="add-food" data-date="${d}" aria-label="Add food">${I.plus}</button>
+      <button class="sq-btn" data-act="scan" data-date="${d}" aria-label="Scan a barcode">${I.scan}</button>
     </div>
-    <section class="card" aria-label="Logged food">
-      <div class="row between card-head"><h2 class="h2">Logged</h2><span class="sub">${entries.length ? `${entries.length} item${entries.length > 1 ? 's' : ''}` : ''}</span></div>
-      ${entries.length ? `<div class="list">${entries.map((e) => {
-        const q = Number(e.qty) || 1;
-        return `<button class="agenda-row as-btn" data-act="food-edit" data-id="${e.id}">
-          ${e.thumb ? `<img class="food-thumb" src="${esc(e.thumb)}" alt="">` : ''}
-          <span class="col grow left min0"><span class="t-title clamp2">${esc(e.name)}</span>
-          <span class="t-meta">${q !== 1 ? `${num(q, 2)} × ` : ''}${esc(e.serving || '1 serving')}${e.source === 'ai' ? ' · AI estimate' : ''}</span></span>
-          <span class="col right"><span class="num-sm">${num(e.cal * q)} kcal</span><span class="t-meta">${num(e.p * q)} g protein</span></span></button>`;
-      }).join('')}</div>` : `<p class="empty">Nothing logged ${d === t ? 'yet today' : 'this day'}.</p>`}
-    </section>`;
+
+    ${healthCard(d, entries.length)}
+
+    <section class="sec" aria-label="Logged food">
+      <div class="sec-head"><h2 class="h2">Meals</h2><span class="sub">${entries.length ? `${entries.length} item${entries.length > 1 ? 's' : ''}` : ''}</span></div>
+      ${entries.length ? `<div class="card list-card">${parts.map((p) => `
+        <div class="meal-group-label">${p}</div>
+        <div class="list">${groups[p].map((e) => {
+          const q = Number(e.qty) || 1;
+          return `<button class="agenda-row as-btn" data-act="food-edit" data-id="${e.id}">
+            ${e.thumb ? `<img class="food-thumb" src="${esc(e.thumb)}" alt="">` : ''}
+            <span class="col grow left min0"><span class="t-title clamp2">${esc(e.name)}</span>
+            <span class="t-meta">${q !== 1 ? `${num(q, 2)} × ` : ''}${esc(e.serving || '1 serving')}${e.source === 'ai' ? ' · AI estimate' : ''}</span></span>
+            <span class="col right"><span class="num-sm">${num(e.cal * q)} kcal</span><span class="t-meta">${num(e.p * q)} g protein</span></span></button>`;
+        }).join('')}</div>`).join('')}</div>`
+      : `<p class="empty card">Nothing logged ${d === t ? 'yet today' : 'this day'}. Scan a meal or tap + to add food.</p>`}
+    </section>
+  </div>`;
+}
+
+/* ---------- AI daily food check ---------- */
+
+function healthCard(d, count) {
+  if (!count) return '';
+  const isToday = d === L.today();
+  if (!getKey()) {
+    return `<section class="card health-card" aria-label="Daily food check">
+      <span class="row gap8"><span class="icon-inline">${I.sparkle}</span><span class="t-title">Daily food check</span></span>
+      <span class="small">Add your Claude API key in Settings › AI and the app will tell you how healthy your food looks as you log it.</span>
+      <button class="link" data-act="open-ai-settings" style="align-self:flex-start;padding-left:0">Set it up</button></section>`;
+  }
+  const c = savedCheck(d);
+  const st = checkStatus(d);
+  const stale = c && !c.fresh;
+  if (st.running && !c) {
+    return `<section class="card health-card" aria-label="Daily food check"><span class="row gap8"><span class="spinner sm"></span><span class="small">Checking ${isToday ? 'today’s' : 'this day’s'} food…</span></span></section>`;
+  }
+  if (!c) {
+    return `<section class="card health-card" aria-label="Daily food check">
+      <span class="row gap8"><span class="icon-inline">${I.sparkle}</span><span class="t-title">Daily food check</span></span>
+      ${st.error ? `<span class="small red">${esc(st.error)}</span>` : `<span class="small">See how healthy ${isToday ? 'today' : 'this day'} looks.</span>`}
+      <button class="pill" data-act="food-check" data-date="${d}" style="align-self:flex-start">${st.error ? 'Try again' : 'Check my food'}</button></section>`;
+  }
+  const word = L.HEALTH_LABEL[c.rating] + (isToday && !c.dayDone ? ' so far' : '');
+  return `<section class="card health-card" aria-label="Daily food check">
+    <div class="row between">
+      <span class="row gap8 min0"><i class="health-dot health-${c.rating}"></i><span class="t-title health-word ${c.rating}">${esc(word)}</span></span>
+      ${st.running ? '<span class="spinner sm" aria-label="Updating"></span>'
+        : `<button class="icon-btn sm ghost" data-act="food-check" data-date="${d}" aria-label="Check again">${I.repeat}</button>`}
+    </div>
+    <p class="body-text">${esc(c.summary)}</p>
+    ${c.tip ? `<span class="small tip-row"><span class="icon-inline">${I.sparkle}</span><span>${esc(c.tip)}</span></span>` : ''}
+    ${stale && !st.running ? `<span class="small">${st.error ? esc(st.error) : 'You’ve logged more since this check.'} <button class="link" data-act="food-check" data-date="${d}" style="padding:0">Update</button></span>` : ''}
+  </section>`;
 }
 
 /* ---------- Add food sheet ---------- */
@@ -352,6 +415,8 @@ function groceryView() {
 
 on({
   'food-seg': (el) => { ui.foodSeg = el.dataset.v; refresh(); },
+  'food-check': (el) => runCheck(el.dataset.date),
+  'open-ai-settings': () => { ui.tab = 'today'; ui.sub = 'settings'; ui.settingsFocus = 'ai'; refresh(); },
   'food-day': (el) => {
     const t = L.today();
     const next = addDays(ui.foodDate || t, Number(el.dataset.d));

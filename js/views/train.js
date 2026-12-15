@@ -1,16 +1,18 @@
-// views/train.js — muscle recovery, starting and logging workouts, rest timer and history.
+// views/train.js — body map recovery, gym calendar, starting and logging workouts (with next-set suggestions) and history.
 
 import { state, ui, commit, refresh, save, MUSCLES } from '../store.js';
 import * as L from '../logic.js';
-import { esc, fmtDay, fmtShort, fmtClock, num, uid, parseKey, plural, addDays } from '../util.js';
+import { esc, fmtDay, fmtShort, fmtClock, fmtMonth, num, uid, parseKey, plural, addDays, pad } from '../util.js';
 import { on, openSheet, closeSheet, refreshSheet, sheetHead, confirmSheet, toast, ring, chips, sheetRoot } from '../ui.js';
 import { I } from '../icons.js';
+import { bodyMap } from '../bodymap.js';
 
 const STATUS = {
   ready: { label: 'Ready', cls: 'st-ready' },
   almost: { label: 'Almost ready', cls: 'st-almost' },
-  recovering: { label: 'Recovering', cls: 'st-rec' },
+  recovering: { label: 'Resting', cls: 'st-rec' },
 };
+const MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
 export function renderTrain() {
   if (ui.sub === 'session' && state.activeWorkout) return renderSession();
@@ -21,54 +23,95 @@ export function renderTrain() {
 
 function renderOverview() {
   const rec = L.recovery();
-  const groups = { ready: [], almost: [], recovering: [] };
-  MUSCLES.forEach((m) => groups[rec[m].status].push(rec[m]));
+  const ready = MUSCLES.filter((m) => rec[m].status === 'ready');
   const aw = state.activeWorkout;
   const history = L.workoutsNewest();
-  const shown = ui.showAllHistory ? history : history.slice(0, 6);
-  const readyNames = groups.ready.map((o) => o.muscle);
+  const shown = ui.showAllHistory ? history : history.slice(0, 4);
 
-  return `<div class="stack">
-    <header class="row between">
-      <div class="col"><span class="sub">${groups.ready.length} of ${MUSCLES.length} muscle groups ready</span><h1 class="h1">Train</h1></div>
+  return `<div class="page">
+    <header class="page-head">
+      <div class="col"><span class="greet">${ready.length} of ${MUSCLES.length} muscle groups ready</span><h1 class="h1">Train</h1></div>
     </header>
 
     ${aw ? `<button class="card tint row between" data-act="resume-workout">
         <span class="col"><span class="eyebrow">Workout in progress</span><span class="h2">${esc(aw.name || L.autoName(aw.entries))}</span>
         <span class="small">${plural(aw.entries.length, 'exercise')}${aw.date === L.today() && !aw.editingId ? ` · <span data-tick="elapsed">${fmtClock(Date.now() - aw.startedAt)}</span>` : ''}</span></span>
         <span class="round-btn">${I.arrowR}</span></button>`
-      : `<section class="card tint stack sm" aria-label="Suggested">
-        <span class="eyebrow">${readyNames.length === MUSCLES.length ? 'Fully recovered' : readyNames.length ? 'Ready to train' : 'Everything is still recovering'}</span>
-        <span class="h2 lg">${readyNames.length === MUSCLES.length ? 'Every muscle group is ready' : readyNames.length ? esc(readyNames.join(' · ')) : 'Rest day, or keep it light'}</span>
-        <div class="row gap8 wrap">
-          <button class="pill solid tall" data-act="start-workout">${I.plus}Start workout</button>
-          ${history.length ? `<button class="pill tall" data-act="repeat-list">${I.repeat}Repeat a workout</button>` : ''}
+      : `<section class="card stack sm" aria-label="Suggested">
+        <span class="sub">Suggested for today</span>
+        <span class="h2 lg">${ready.length === MUSCLES.length ? 'Everything is ready' : ready.length ? esc(ready.join(' · ')) : 'Rest day, or keep it light'}</span>
+        <button class="btn" data-act="start-workout">${I.plus}Start workout</button>
+        <div class="text-links">
+          ${history.length ? `<button class="link" data-act="repeat-list">${I.repeat}Repeat a workout</button>` : ''}
+          <button class="link" data-act="start-workout" data-past="1">${I.calendar}Log a past one</button>
         </div></section>`}
 
-    <section class="card stack" aria-label="Recovery">
-      <div class="row between"><h2 class="h2">Recovery</h2><span class="sub">Tap a muscle to adjust</span></div>
-      ${['ready', 'almost', 'recovering'].filter((s) => groups[s].length).map((s) => `
-        <div class="stack xs">
-          <span class="label ${STATUS[s].cls}-text">${STATUS[s].label}</span>
-          <div class="chips">${groups[s].map((o) => `
-            <button class="chip status ${STATUS[s].cls}" data-act="muscle" data-m="${o.muscle}">
-              ${s === 'ready' ? I.check : ''}${o.muscle}${s !== 'ready' ? `<span class="chip-sub">${L.fmtLeft(o.left)}</span>` : ''}
-            </button>`).join('')}</div>
-        </div>`).join('')}
+    <section class="sec" aria-label="Recovery">
+      <div class="sec-head"><h2 class="h2">Recovery</h2><span class="sub">Tap a muscle</span></div>
+      <div class="card stack">
+        ${bodyMap(rec)}
+        <div class="legend-row center"><span><i class="st-ready-bg"></i>Ready</span><span><i class="st-almost-bg"></i>Almost</span><span><i class="st-rec-bg"></i>Resting</span></div>
+        <div class="muscle-list">${MUSCLES.map((m) => {
+          const o = rec[m];
+          return `<button class="muscle-row" data-act="muscle" data-m="${m}" aria-label="${m}: ${o.status === 'ready' ? 'ready' : `resting, ready in ${L.fmtLeft(o.left)}`}">
+            <i class="dot ${STATUS[o.status].cls}-bg"></i><span class="grow">${m}</span>
+            <span class="status-tag ${STATUS[o.status].cls}-text">${o.status === 'ready' ? 'Ready' : L.fmtLeft(o.left)}</span></button>`;
+        }).join('')}</div>
+      </div>
     </section>
 
-    <section class="card" aria-label="History">
-      <div class="row between card-head"><h2 class="h2">History</h2>
-        <button class="pill ghost" data-act="start-workout" data-past="1">${I.plus}Log past workout</button></div>
-      ${shown.length ? `<div class="list">${shown.map((w) => `
-        <button class="agenda-row as-btn" data-act="view-workout" data-id="${w.id}">
-          <span class="col grow left"><span class="t-title">${esc(w.name)}</span>
-          <span class="t-meta">${esc(fmtDay(w.date))} · ${plural(w.entries.length, 'exercise')} · ${num(L.volume(w))} lb</span></span>
-          <span class="chev">${I.chevR}</span></button>`).join('')}</div>
-        ${history.length > 6 ? `<button class="link center" data-act="toggle-history">${ui.showAllHistory ? 'Show less' : `Show all ${history.length}`}</button>` : ''}`
-      : `<p class="empty">No workouts yet. Start one above and it will show up here.</p>`}
+    ${gymCalendar()}
+
+    <section class="sec" aria-label="Recent workouts">
+      <div class="sec-head"><h2 class="h2">Recent</h2>
+        ${history.length > 4 ? `<button class="link" data-act="toggle-history">${ui.showAllHistory ? 'Show less' : `See all ${history.length}`}</button>` : ''}</div>
+      ${shown.length ? `<div class="card list list-card">${shown.map((w) => {
+        const d = parseKey(w.date);
+        return `<button class="agenda-row as-btn" data-act="view-workout" data-id="${w.id}">
+          <span class="date-block"><b>${d.getDate()}</b><small>${MON[d.getMonth()]}</small></span>
+          <span class="col grow left min0"><span class="t-title ellipsis">${esc(w.name)}</span>
+          <span class="t-meta">${plural(w.entries.length, 'exercise')} · ${num(L.volume(w))} lb</span></span>
+          <span class="chev">${I.chevR}</span></button>`;
+      }).join('')}</div>`
+      : `<p class="empty card">No workouts yet. Start one above and it will show up here.</p>`}
     </section>
   </div>`;
+}
+
+/* ---------- Gym calendar ---------- */
+
+function gymCalendar() {
+  const t = L.today();
+  const month = ui.gymMonth || t.slice(0, 7);
+  const [y, m] = month.split('-').map(Number);
+  const lead = new Date(y, m - 1, 1).getDay();
+  const count = new Date(y, m, 0).getDate();
+  const info = L.gymMonth(month);
+  const streak = L.weekStreak();
+  const cells = [];
+  for (let i = 0; i < lead; i++) cells.push('<span class="cal-cell"></span>');
+  for (let d = 1; d <= count; d++) {
+    const k = `${y}-${pad(m)}-${pad(d)}`;
+    const n = info.days[k] || 0;
+    const cls = `cal-cell ${n ? 'trained' : ''} ${k === t ? 'is-today' : ''} ${k > t ? 'future' : ''}`;
+    cells.push(n
+      ? `<button class="${cls}" data-act="gym-day" data-date="${k}" aria-label="${esc(fmtDay(k))}: ${plural(n, 'workout')}"><span class="cal-num">${d}</span></button>`
+      : `<span class="${cls}" aria-hidden="true"><span class="cal-num">${d}</span></span>`);
+  }
+  const isNow = month === t.slice(0, 7);
+  return `<section class="sec" aria-label="Gym calendar">
+    <div class="sec-head"><h2 class="h2">Gym calendar</h2>
+      <div class="row gap6">
+        <button class="icon-btn sm" data-act="gym-month" data-d="-1" aria-label="Previous month">${I.chevL}</button>
+        <button class="icon-btn sm" data-act="gym-month" data-d="1" aria-label="Next month" ${isNow ? 'disabled' : ''}>${I.chevR}</button>
+      </div></div>
+    <div class="card stack sm gym-cal">
+      <div class="row between baseline"><span class="t-title">${fmtMonth(month)}</span>
+        <span class="sub">${info.daysTrained ? `${plural(info.daysTrained, 'day')} trained` : 'No workouts yet'}${isNow && streak > 1 ? ` · ${streak}-week streak` : ''}</span></div>
+      <div class="cal-grid cal-head">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => `<span>${d}</span>`).join('')}</div>
+      <div class="cal-grid">${cells.join('')}</div>
+    </div>
+  </section>`;
 }
 
 /* ---------- Active workout ---------- */
@@ -99,7 +142,7 @@ function renderSession() {
 
 function restCard() {
   const aw = state.activeWorkout;
-  if (!aw.restEndsAt || aw.restEndsAt <= Date.now()) return '';
+  if (!state.settings.restTimer || !aw.restEndsAt || aw.restEndsAt <= Date.now()) return '';
   const left = aw.restEndsAt - Date.now();
   const pct = left / ((aw.restTotal || state.settings.restSeconds) * 1000);
   return `<section class="card row gap16" aria-label="Rest timer">
@@ -111,13 +154,16 @@ function restCard() {
     </div></section>`;
 }
 
-/** Suggested weight/reps for a set: what you did last time, or the set before. */
+/** Placeholder weight/reps for a set: the next-set suggestion for set 1, then last time's sets, or the set before. */
 function hint(i, j) {
   const aw = state.activeWorkout;
   const en = aw.entries[i];
   const last = L.lastTime(en.exerciseId, aw.editingId);
-  const src = last ? (last.sets[j] || last.sets[last.sets.length - 1]) : null;
+  const next = L.nextSet(en.exerciseId, aw.editingId);
   const prev = j > 0 ? en.sets[j - 1] : null;
+  let src = last ? (last.sets[j] || last.sets[last.sets.length - 1]) : null;
+  if (j === 0 && next) src = next;
+  else if (prev && prev.done && next && src && Number(prev.w) >= next.w) src = { w: prev.w, r: next.r };
   const w = src ? src.w : prev && prev.w !== '' ? prev.w : '';
   const r = src ? src.r : prev && prev.r !== '' ? prev.r : '';
   return { w: w === '' || w == null ? '' : String(w), r: r === '' || r == null ? '' : String(r) };
@@ -131,13 +177,15 @@ function entryCard(en, i) {
   const prevBest = L.bestFor(en.exerciseId, aw.editingId);
   const firstOpen = en.sets.findIndex((s) => !s.done);
   const muscles = [ex.primary, ...(ex.secondary || [])];
+  const next = L.nextSet(en.exerciseId, aw.editingId);
   return `<section class="card stack sm" aria-label="${esc(ex.name)}">
     <div class="row between">
       <div class="col min0"><h2 class="h2 lg ellipsis">${esc(ex.name)}</h2><span class="small">${esc(muscles.join(' · '))}${ex.bodyweight ? ' · bodyweight' : ''}</span></div>
       <button class="icon-btn sm" data-act="entry-menu" data-i="${i}" aria-label="Options for ${esc(ex.name)}">${I.more}</button>
     </div>
-    ${last ? `<div class="last-time"><span class="small strong blue">Last time · ${esc(fmtShort(last.date))}</span>
-      <span class="num-sm">${last.sets.map((s) => `${num(s.w, 1)}×${s.r}`).join(' · ')}</span></div>` : ''}
+    ${last ? `<div class="last-time"><span class="col min0"><span class="small strong blue">Last time · ${esc(fmtShort(last.date))}</span>
+      <span class="num-sm">${last.sets.map((s) => `${num(s.w, 1)}×${s.r}`).join(' · ')}</span></span>
+      ${next ? `<span class="col right"><span class="small strong next-set">Try today</span><span class="num-sm next-set">${ex.bodyweight ? (next.w ? `+${num(next.w, 1)} lb × ${next.r}` : `${next.r} reps`) : `${num(next.w, 1)} × ${next.r}`}</span></span>` : ''}</div>` : ''}
     <div class="set-grid set-head"><span>Set</span><span>${ex.bodyweight ? '+lb' : 'lb'}</span><span>Reps</span><span class="center">Done</span></div>
     ${en.sets.map((s, j) => {
       const h = hint(i, j);
@@ -324,18 +372,34 @@ function muscleSheet() {
   const m = muscleOpen;
   const o = L.recovery()[m];
   const st = STATUS[o.status];
+  const color = `var(--${o.status === 'ready' ? 'green-text' : o.status === 'almost' ? 'amber' : 'red'})`;
   const readyTime = o.status === 'ready' ? '' : new Date(o.readyAt).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  const prs = L.musclePRs(m).sort((a, b) => b.best.e1rm - a.best.e1rm);
   return `${sheetHead(m)}
   <div class="stack">
-    <div class="card flat row gap16">${ring(o.pct, 64, 7, `var(--${o.status === 'ready' ? 'green-text' : o.status === 'almost' ? 'amber' : 'red'})`)}
-      <span class="col"><span class="h2 ${st.cls}-text">${st.label}</span>
+    <div class="card flat row gap16">${ring(o.pct, 64, 7, color)}
+      <span class="col min0"><span class="h2 ${st.cls}-text">${o.status === 'ready' ? 'Ready' : st.label}</span>
       <span class="small">${o.status === 'ready' ? 'Good to train' : `Ready in ${L.fmtLeft(o.left)} · ${readyTime}`}</span>
-      <span class="small">${o.last ? `Last trained ${fmtDay(keyFromMs(o.last))}` : 'Not trained yet'}</span></span></div>
-    <div class="row between"><span class="col"><span class="t-title">Recovery time</span><span class="t-meta">When ${m.toLowerCase()} is the main muscle</span></span>
+      <span class="small">${o.manual && o.status !== 'ready' ? 'You marked it as resting' : o.last ? `Last trained ${fmtDay(keyFromMs(o.last))}` : 'Not trained yet'}</span></span></div>
+    <div class="grid2">
+      ${o.status === 'ready'
+        ? `<button class="btn secondary sm" data-act="muscle-rest" style="color:var(--red)">Mark as resting</button>`
+        : `<button class="btn secondary sm" data-act="muscle-ready" style="color:var(--green-text)">Mark as ready</button>`}
+      <button class="btn sm" data-act="muscle-train">${I.plus}Train ${esc(m.toLowerCase())}</button>
+    </div>
+    <div class="stack xs">
+      <span class="label">${m} records</span>
+      ${prs.length ? `<div class="list">${prs.map((r) => `<button class="agenda-row as-btn" data-act="muscle-pr" data-id="${r.ex.id}">
+          <span class="col grow left min0"><span class="t-title ellipsis">${esc(r.ex.name)}</span>
+          <span class="t-meta">Best ${num(r.best.w, 1)} × ${r.best.r} · ${esc(fmtShort(r.best.date))}</span></span>
+          <span class="col right"><span class="num-sm">${num(r.best.e1rm)} lb</span><span class="t-meta">est. max</span></span></button>`).join('')}</div>`
+        : `<p class="empty">No ${esc(m.toLowerCase())} records yet. Log a workout and your best lifts show up here.</p>`}
+    </div>
+    <div class="row between"><span class="col"><span class="t-title">Rest time</span><span class="t-meta">How long ${esc(m.toLowerCase())} rests after training</span></span>
       <div class="stepper">
-        <button class="icon-btn sm" data-act="rec-adj-m" data-d="-12" aria-label="Less recovery time">${I.minus}</button>
+        <button class="icon-btn sm" data-act="rec-adj-m" data-d="-12" aria-label="Less rest time">${I.minus}</button>
         <span class="stepper-val sm">${state.settings.recovery[m]}h</span>
-        <button class="icon-btn sm" data-act="rec-adj-m" data-d="12" aria-label="More recovery time">${I.plus}</button>
+        <button class="icon-btn sm" data-act="rec-adj-m" data-d="12" aria-label="More rest time">${I.plus}</button>
       </div></div>
   </div>`;
 }
@@ -391,9 +455,11 @@ on({
     if (s.r === '') s.r = h.r;
     if (!(Number(s.r) > 0)) { s.r = ''; toast('Type how many reps first'); commit(); return; }
     s.done = true;
-    aw.restTotal = state.settings.restSeconds;
-    aw.restEndsAt = Date.now() + aw.restTotal * 1000;
-    aw.restAlerted = false;
+    if (state.settings.restTimer) {
+      aw.restTotal = state.settings.restSeconds;
+      aw.restEndsAt = Date.now() + aw.restTotal * 1000;
+      aw.restAlerted = false;
+    }
     commit();
   },
   'add-set': (el) => { state.activeWorkout.entries[el.dataset.i].sets.push({ w: '', r: '', done: false }); commit(); },
@@ -532,7 +598,42 @@ on({
   'rec-adj-m': (el) => {
     const m = muscleOpen;
     state.settings.recovery[m] = Math.min(120, Math.max(12, state.settings.recovery[m] + Number(el.dataset.d)));
+    const ov = state.recoveryOverrides && state.recoveryOverrides[m];
+    if (ov && ov.restUntil) { const start = ov.restUntil - ov.hours * 3600e3; ov.hours = state.settings.recovery[m]; ov.restUntil = start + ov.hours * 3600e3; }
     commit();
     refreshSheet();
+  },
+  'muscle-rest': () => {
+    L.markResting(muscleOpen);
+    commit(); refreshSheet();
+    toast(`${muscleOpen} marked as resting for ${state.settings.recovery[muscleOpen]}h`);
+  },
+  'muscle-ready': () => { L.markReady(muscleOpen); commit(); refreshSheet(); toast(`${muscleOpen} marked as ready`); },
+  'muscle-train': () => {
+    const m = muscleOpen;
+    closeSheet();
+    if (!state.activeWorkout) startWorkout();
+    else { ui.tab = 'train'; ui.sub = 'session'; refresh(); }
+    pick.q = ''; pick.muscle = m; pick.creating = false;
+    openSheet(pickerSheet, { label: 'Add exercise' });
+  },
+  'muscle-pr': (el) => { closeSheet(); ui.tab = 'progress'; ui.sub = null; ui.progSeg = 'strength'; ui.strengthEx = el.dataset.id; refresh(); },
+
+  // Gym calendar
+  'gym-month': (el) => {
+    const t = L.today().slice(0, 7);
+    const [y, m] = (ui.gymMonth || t).split('-').map(Number);
+    const d = new Date(y, m - 1 + Number(el.dataset.d), 1);
+    const next = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+    ui.gymMonth = next > t ? t : next;
+    refresh();
+  },
+  'gym-day': (el) => {
+    const wos = L.workoutsOn(el.dataset.date);
+    if (wos.length === 1) { const id = wos[0].id; openSheet(() => workoutSheet(id), { label: 'Workout' }); return; }
+    openSheet(() => `${sheetHead(fmtDay(el.dataset.date))}
+      <div class="list">${wos.map((w) => `<button class="agenda-row as-btn" data-act="view-workout" data-id="${w.id}">
+        <span class="col grow left"><span class="t-title">${esc(w.name)}</span><span class="t-meta">${plural(w.entries.length, 'exercise')} · ${num(L.volume(w))} lb</span></span>
+        <span class="chev">${I.chevR}</span></button>`).join('')}</div>`, { label: 'Workouts' });
   },
 });

@@ -34,6 +34,11 @@ export function initEvents() {
     const el = e.target.closest && e.target.closest('[data-blur]');
     if (el && actions[el.dataset.blur]) actions[el.dataset.blur](el, e);
   });
+  // "Done" on the keyboard closes it for single-line fields that aren't part of a form
+  document.addEventListener('keydown', (e) => {
+    const el = e.target;
+    if (e.key === 'Enter' && el.tagName === 'INPUT' && el.getAttribute('enterkeyhint') === 'done' && !el.form) el.blur();
+  });
   document.addEventListener('submit', (e) => {
     const f = e.target.closest('form[data-submit]');
     if (!f) return;
@@ -106,14 +111,26 @@ export function confirmSheet({ title, message = '', yes = 'Yes', danger = false 
 
 /* ---------- Toasts ---------- */
 
-export function toast(msg, ms = 2800) {
+/** Short message near the bottom. Optional button: { label, act, data: { key: value } } */
+export function toast(msg, ms = 2800, action = null) {
   const root = document.getElementById('toast-root');
   if (!root) return;
   root.innerHTML = '';
   const t = document.createElement('div');
-  t.className = 'toast';
+  t.className = 'toast' + (action ? ' with-action' : '');
   t.setAttribute('role', 'status');
-  t.textContent = msg;
+  const span = document.createElement('span');
+  span.textContent = msg;
+  t.appendChild(span);
+  if (action) {
+    const b = document.createElement('button');
+    b.className = 'toast-btn';
+    b.textContent = action.label;
+    b.dataset.act = action.act;
+    for (const [k, v] of Object.entries(action.data || {})) b.dataset[k] = v;
+    b.addEventListener('click', () => { t.classList.remove('show'); setTimeout(() => t.remove(), 200); });
+    t.appendChild(b);
+  }
   root.appendChild(t);
   requestAnimationFrame(() => t.classList.add('show'));
   setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 300); }, ms);

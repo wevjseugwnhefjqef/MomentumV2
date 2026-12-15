@@ -10,10 +10,10 @@ import { lineChart } from '../charts.js';
 export function renderProgress() {
   const segs = [['recap', 'Recap'], ['weight', 'Weight'], ['records', 'Records'], ['strength', 'Strength']];
   const body = { recap: recapView, weight: weightView, records: recordsView, strength: strengthView }[ui.progSeg] || recapView;
-  return `<div class="stack">
-    <header class="row between"><h1 class="h1">Progress</h1></header>
-    <div class="seg four" role="tablist">${segs.map(([v, l]) => `<button class="seg-btn ${ui.progSeg === v ? 'on' : ''}" role="tab" aria-selected="${ui.progSeg === v}" data-act="prog-seg" data-v="${v}">${l}</button>`).join('')}</div>
-    ${body()}
+  return `<div class="page">
+    <header class="page-head"><div class="col"><span class="greet">How you're doing</span><h1 class="h1">Progress</h1></div></header>
+    <div class="utabs" role="tablist">${segs.map(([v, l]) => `<button class="utab ${(ui.progSeg || 'recap') === v ? 'on' : ''}" role="tab" aria-selected="${(ui.progSeg || 'recap') === v}" data-act="prog-seg" data-v="${v}">${l}</button>`).join('')}</div>
+    <div class="stack">${body()}</div>
   </div>`;
 }
 

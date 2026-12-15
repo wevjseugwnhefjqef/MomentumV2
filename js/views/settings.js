@@ -1,4 +1,4 @@
-// views/settings.js — goals, recovery times, habits, work shifts, and backup / restore.
+// views/settings.js — appearance, goals, training, habits, work shifts, AI, and backup / restore.
 
 import { state, ui, commit, save, refresh, replaceState, freshState, MUSCLES } from '../store.js';
 import { esc, parseNum, fmtTime, todayKey } from '../util.js';
@@ -7,14 +7,20 @@ import { I } from '../icons.js';
 import { MODELS, DEFAULT_MODEL, getKey, setKey, testKey } from '../ai.js';
 
 const DAY_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+// [value, name, background, accent, second color]
+const THEMES = [
+  ['violet', 'Violet', '#0E1117', '#A594FF', '#7CC8FF'],
+  ['ocean', 'Ocean', '#09101B', '#5AB4FF', '#6FE0C8'],
+  ['ember', 'Ember', '#121010', '#FF9466', '#F2C46D'],
+];
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 function aiSection(s) {
   const key = getKey();
   const m = MODELS[s.aiModel] ? s.aiModel : DEFAULT_MODEL;
-  return `<section class="card stack" aria-label="AI meal scan">
-    <div class="row between"><h2 class="h2">AI meal scan</h2><span class="tag ${key ? 'green' : 'amber'}">${key ? 'Key saved' : 'Not set up'}</span></div>
-    <p class="small">Take a photo of your food and Claude estimates the calories and macros. It uses your own Claude API key, which stays on this phone. The key isn't in the app's code, on GitHub, or in your backups.</p>
+  return `<section class="card stack" aria-label="AI" id="ai-settings">
+    <div class="row between"><h2 class="h2">AI</h2><span class="tag ${key ? 'green' : 'amber'}">${key ? 'Key saved' : 'Not set up'}</span></div>
+    <p class="small">Powers meal scan (a photo becomes calories, macros and a quick health note) and the daily food check. It uses your own Claude API key, which stays on this phone. The key isn't in the app's code, on GitHub, or in your backups.</p>
     ${key
       ? `<div class="row between"><span class="col"><span class="t-title">Key ending in ${esc(key.slice(-4))}</span><span class="t-meta">Saved on this phone only</span></span>
           <button class="pill ghost" data-act="ai-key-remove">Remove</button></div>
@@ -24,6 +30,9 @@ function aiSection(s) {
           <label class="label" for="ai-key">Claude API key</label>
           <input id="ai-key" name="key" class="input" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="sk-ant-…">
           <button class="btn secondary">Save key</button></form>`}
+    <button class="row between toggle-row" data-act="ai-check-toggle" role="switch" aria-checked="${s.aiFoodCheck !== false}">
+      <span class="col left"><span class="t-title">Daily food check</span><span class="t-meta">Checks how healthy today looks each time you log food. Sends that day's food list to Claude.</span></span>
+      <span class="switch ${s.aiFoodCheck !== false ? 'on' : ''}"><i></i></span></button>
     <div class="field"><span class="label">Model</span>
       ${chips('ai-model', 'aiModel', Object.entries(MODELS).map(([v, o]) => [v, o.label]), m)}
       <span class="small">${MODELS[m].note}</span></div>
@@ -46,6 +55,14 @@ export function renderSettings() {
       <h1 class="h1 md">Settings</h1>
     </header>
 
+    <section class="card stack" aria-label="Appearance">
+      <h2 class="h2">Appearance</h2>
+      <div class="theme-pick" role="radiogroup" aria-label="Colorway">${THEMES.map(([v, label, bg, accent, second]) => `
+        <button class="theme-opt ${s.theme === v ? 'on' : ''}" data-act="set-theme" data-v="${v}" role="radio" aria-checked="${s.theme === v}">
+          <span class="theme-swatch" style="background:${bg}"><i style="background:${accent}"></i><i style="background:${second}"></i></span>
+          <span>${label}</span></button>`).join('')}</div>
+    </section>
+
     <section class="card stack" aria-label="You">
       <h2 class="h2">You</h2>
       <div class="field"><label class="label" for="s-name">Name</label>
@@ -67,9 +84,12 @@ export function renderSettings() {
 
     <section class="card stack" aria-label="Training">
       <h2 class="h2">Training</h2>
-      <div class="field"><span class="label">Rest timer</span>
-        ${chips('set-chip', 'restSeconds', [[60, '1:00'], [90, '1:30'], [120, '2:00'], [180, '3:00'], [240, '4:00']], s.restSeconds)}</div>
-      <div class="field"><span class="label">Recovery time per muscle</span>
+      <button class="row between toggle-row" data-act="rest-toggle" role="switch" aria-checked="${!!s.restTimer}">
+        <span class="col left"><span class="t-title">Rest timer between sets</span><span class="t-meta">Off by default. Turn on for a countdown after each set.</span></span>
+        <span class="switch ${s.restTimer ? 'on' : ''}"><i></i></span></button>
+      ${s.restTimer ? `<div class="field"><span class="label">Rest length</span>
+        ${chips('set-chip', 'restSeconds', [[60, '1:00'], [90, '1:30'], [120, '2:00'], [180, '3:00'], [240, '4:00']], s.restSeconds)}</div>` : ''}
+      <div class="field"><span class="label">Rest time per muscle</span>
         <div class="list">${MUSCLES.map((m) => `
           <div class="agenda-row"><span class="t-title grow">${m}</span>
             <div class="stepper">
@@ -77,7 +97,7 @@ export function renderSettings() {
               <span class="stepper-val sm">${s.recovery[m]}h</span>
               <button class="icon-btn sm" data-act="rec-adj" data-m="${m}" data-d="12" aria-label="More recovery time for ${m}">${I.plus}</button>
             </div></div>`).join('')}</div>
-        <span class="small">Muscles that only help in a lift (like triceps on bench) get half this time.</span></div>
+        <span class="small">How long a muscle shows as resting (red) on the body map after you train it. Muscles that only help in a lift (like triceps on bench) get half this time.</span></div>
     </section>
 
     <section class="card stack" aria-label="Habits">
@@ -115,12 +135,19 @@ export function renderSettings() {
       <label class="btn secondary file-btn">${I.note}Restore from a backup<input type="file" accept="application/json,.json" data-ch="import" class="vh-input"></label>
       <button class="btn danger" data-act="erase">Erase everything</button>
     </section>
-    <p class="small center">Momentum · v1.0</p>
+    <p class="small center">Momentum · v1.2</p>
   </div>`;
 }
 
 on({
   'set-text': (el) => { state.settings[el.dataset.k] = el.value; save(); },
+  'set-theme': (el) => { state.settings.theme = el.dataset.v; commit(); },
+  'rest-toggle': () => {
+    state.settings.restTimer = !state.settings.restTimer;
+    if (!state.settings.restTimer && state.activeWorkout) { state.activeWorkout.restEndsAt = null; state.activeWorkout.restAlerted = true; }
+    commit();
+  },
+  'ai-check-toggle': () => { state.settings.aiFoodCheck = state.settings.aiFoodCheck === false; commit(); },
   'set-num': (el) => {
     const n = parseNum(el.value);
     if (n != null && n > 0) { state.settings[el.dataset.k] = Math.round(n); save(); }
@@ -159,7 +186,7 @@ on({
     if (sum) sum.textContent = shiftSummary(state.settings.shifts);
   },
 
-  // AI meal scan
+  // AI (meal scan + daily food check)
   'ai-key-save': (f) => {
     const k = f.key.value.replace(/\s+/g, '');
     if (!k) { toast('Paste your API key first'); return; }
@@ -169,7 +196,7 @@ on({
     toast('Key saved on this phone. Tap Test key to check it.');
   },
   'ai-key-remove': () => {
-    confirmSheet({ title: 'Remove your API key?', message: 'AI meal scan stops working until you add a key again.', yes: 'Remove key', danger: true }, () => {
+    confirmSheet({ title: 'Remove your API key?', message: 'Meal scan and the daily food check stop working until you add a key again.', yes: 'Remove key', danger: true }, () => {
       setKey('');
       refresh();
       toast('API key removed');
@@ -182,7 +209,7 @@ on({
     show('Testing…');
     try {
       await testKey(getKey());
-      show('Your key works. AI meal scan is ready.', 'green');
+      show('Your key works. Meal scan and the food check are ready.', 'green');
     } catch (e) {
       show(e.message || 'The test failed.', 'red');
     } finally {

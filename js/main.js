@@ -26,7 +26,20 @@ const scrollMemory = {};
 let lastView = null;
 let lastDay = L.today();
 
+const THEME_BG = { violet: '#0E1117', ocean: '#09101B', ember: '#121010' };
+
+/** Colorway from Settings › Appearance. */
+export function applyTheme() {
+  const t = THEME_BG[state.settings.theme] ? state.settings.theme : 'violet';
+  if (document.documentElement.dataset.theme !== t) {
+    document.documentElement.dataset.theme = t;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', THEME_BG[t]);
+  }
+}
+
 function render() {
+  applyTheme();
   const screen = document.getElementById('screen');
   if (screen && lastView) scrollMemory[lastView] = screen.scrollTop;
   const view = ui.tab + ':' + (ui.sub || '');
@@ -44,19 +57,24 @@ function render() {
   const s = document.getElementById('screen');
   s.scrollTop = view === lastView ? (scrollMemory[view] || 0) : (scrollMemory[view] && ui.sub !== 'session' ? scrollMemory[view] : 0);
   lastView = view;
+  if (ui.settingsFocus) {
+    const el = document.getElementById(ui.settingsFocus === 'ai' ? 'ai-settings' : ui.settingsFocus);
+    ui.settingsFocus = null;
+    if (el) el.scrollIntoView({ block: 'start' });
+  }
   tick();
 }
 
 function nav() {
   return `<nav class="tabs" aria-label="Main">${TABS.map(([id, label, icon]) => `
-    <button class="tab ${ui.tab === id ? 'on' : ''}" data-act="tab" data-tab="${id}" ${ui.tab === id ? 'aria-current="page"' : ''}>${icon}<span>${label}</span></button>`).join('')}</nav>`;
+    <button class="tab ${ui.tab === id ? 'on' : ''}" data-act="tab" data-tab="${id}" ${ui.tab === id ? 'aria-current="page"' : ''}><i class="tab-dot" aria-hidden="true"></i>${icon}<span>${label}</span></button>`).join('')}</nav>`;
 }
 
 /** Small bar above the tabs while a workout is running and you're on another screen. */
 function miniBar() {
   const aw = state.activeWorkout;
   if (!aw || (ui.tab === 'train' && ui.sub === 'session')) return '';
-  const resting = aw.restEndsAt && aw.restEndsAt > Date.now();
+  const resting = state.settings.restTimer && aw.restEndsAt && aw.restEndsAt > Date.now();
   return `<button class="mini-bar" data-act="resume-workout">
     <span class="pulse" aria-hidden="true"></span>
     <span class="grow left">${esc(aw.name || L.autoName(aw.entries))}${aw.date === L.today() && !aw.editingId ? ` · <span data-tick="elapsed">${fmtClock(Date.now() - aw.startedAt)}</span>` : ''}</span>
@@ -69,6 +87,7 @@ on({
     const id = el.dataset.tab;
     if (ui.tab === id) {
       // Tapping the open tab goes back to its main page
+      if (id === 'food' && ui.foodSeg === 'grocery') { ui.foodSeg = 'log'; refresh(); return; }
       if (ui.sub && ui.sub !== 'session') { ui.sub = null; refresh(); }
       else document.getElementById('screen').scrollTo({ top: 0, behavior: 'smooth' });
       return;
@@ -97,7 +116,7 @@ function tick() {
       const pct = Math.max(0, left / ((aw.restTotal || 90) * 1000));
       ringEl.setAttribute('stroke-dasharray', `${(c * pct).toFixed(1)} ${c.toFixed(1)}`);
     }
-    if (aw.restEndsAt && left <= 0 && !aw.restAlerted) {
+    if (aw.restEndsAt && left <= 0 && !aw.restAlerted && state.settings.restTimer) {
       aw.restAlerted = true;
       save();
       beep();

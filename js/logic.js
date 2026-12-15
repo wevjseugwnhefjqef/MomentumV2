@@ -126,8 +126,9 @@ export function strengthSeries(exId) {
  */
 export function recovery(now = Date.now()) {
   const R = state.settings.recovery;
+  const O = state.recoveryOverrides || {}; // { Chest: { restUntil, readySince } } from "Mark as resting / ready"
   const out = {};
-  for (const m of MUSCLES) out[m] = { muscle: m, readyAt: 0, hours: R[m] || 48, last: null };
+  for (const m of MUSCLES) out[m] = { muscle: m, readyAt: 0, hours: R[m] || 48, last: null, manual: false };
   for (const w of state.workouts) {
     const t = w.endedAt || parseKey(w.date).getTime() + 18 * 3600e3;
     for (const en of w.entries) {
@@ -136,10 +137,11 @@ export function recovery(now = Date.now()) {
       const hit = (m, factor) => {
         const o = out[m];
         if (!o) return;
+        if (!o.last || t > o.last) o.last = t;
+        if (O[m] && O[m].readySince && t <= O[m].readySince) return; // you marked it ready after this workout
         const hrs = (R[m] || 48) * factor;
         const ready = t + hrs * 3600e3;
         if (ready > o.readyAt) { o.readyAt = ready; o.hours = hrs; }
-        if (!o.last || t > o.last) o.last = t;
       };
       hit(ex.primary, 1);
       (ex.secondary || []).forEach((m) => hit(m, 0.5));
@@ -147,6 +149,8 @@ export function recovery(now = Date.now()) {
   }
   for (const m of MUSCLES) {
     const o = out[m];
+    const until = O[m] && O[m].restUntil;
+    if (until && until > o.readyAt) { o.readyAt = until; o.hours = O[m].hours || R[m] || 48; o.manual = true; }
     const left = o.readyAt - now;
     o.left = Math.max(0, left);
     if (left <= 0) { o.status = 'ready'; o.pct = 1; continue; }
@@ -155,6 +159,63 @@ export function recovery(now = Date.now()) {
     o.status = left <= Math.min(12 * 3600e3, win * 0.35) ? 'almost' : 'recovering';
   }
   return out;
+}
+
+/** Mark a muscle as resting from now (for training the app doesn't know about), or as ready now. */
+export function markResting(m) {
+  const hours = state.settings.recovery[m] || 48;
+  state.recoveryOverrides = state.recoveryOverrides || {};
+  state.recoveryOverrides[m] = { restUntil: Date.now() + hours * 3600e3, hours };
+}
+export function markReady(m) {
+  state.recoveryOverrides = state.recoveryOverrides || {};
+  state.recoveryOverrides[m] = { readySince: Date.now() };
+}
+
+/** Best lifts for exercises where this muscle does the main work. */
+export function musclePRs(m) {
+  return personalRecords().filter((r) => r.ex.primary === m);
+}
+
+/**
+ * What to aim for next time (simple "double progression"):
+ * hit 10+ reps on your top set → add weight and aim for 8; otherwise same weight, one more rep.
+ */
+export function nextSet(exId, skipId) {
+  const ex = exById(exId);
+  const last = lastTime(exId, skipId);
+  if (!ex || !last) return null;
+  let top = null;
+  for (const s of last.sets) {
+    const w = Number(s.w) || 0, r = Number(s.r) || 0;
+    if (r > 0 && (!top || w > top.w || (w === top.w && r > top.r))) top = { w, r };
+  }
+  if (!top) return null;
+  if (ex.bodyweight) {
+    return top.r >= 15 ? { w: top.w + 5, r: 8, why: 'add 5 lb' } : { w: top.w, r: top.r + 1, why: 'one more rep' };
+  }
+  const step = ex.primary === 'Legs' || /deadlift/i.test(ex.name) ? 10 : 5;
+  if (top.r >= 10) return { w: top.w + step, r: 8, why: `add ${step} lb` };
+  return { w: top.w, r: top.r + 1, why: 'one more rep' };
+}
+
+/* ---------- Gym calendar ---------- */
+
+/** Workouts per day in a month ("YYYY-MM"), plus totals. */
+export function gymMonth(ym) {
+  const days = {};
+  for (const w of state.workouts) if (w.date.startsWith(ym)) days[w.date] = (days[w.date] || 0) + 1;
+  return { days, total: Object.values(days).reduce((a, b) => a + b, 0), daysTrained: Object.keys(days).length };
+}
+
+/** Weeks in a row (counting back from this week, or last week if this one is empty) with at least one workout. */
+export function weekStreak() {
+  const have = new Set(state.workouts.map((w) => startOfWeek(w.date)));
+  let wk = startOfWeek(today());
+  if (!have.has(wk)) wk = addDays(wk, -7);
+  let n = 0;
+  while (have.has(wk) && n < 520) { n++; wk = addDays(wk, -7); }
+  return n;
 }
 
 /** 14 hours → "14h", 50 hours → "2d" */
@@ -214,6 +275,20 @@ export function shiftOn(k) {
 
 export function foodOn(k) {
   return state.foodLog.filter((e) => e.date === k).sort((a, b) => (a.time || 0) - (b.time || 0));
+}
+
+export const HEALTH_LABEL = { healthy: 'Looking healthy', mixed: 'A bit mixed', unhealthy: 'Leaning unhealthy' };
+
+/** Changes whenever that day's food log changes, so the AI food check knows when it's out of date. */
+export function foodSignature(k) {
+  return foodOn(k).map((e) => `${e.id}:${e.qty}:${e.cal}`).join('|');
+}
+
+/** Morning / Afternoon / Evening group for a logged food (by when you logged it). */
+export function mealPart(e) {
+  if (!e.time) return 'Earlier';
+  const h = new Date(e.time).getHours();
+  return h < 4 ? 'Late night' : h < 11 ? 'Morning' : h < 16 ? 'Afternoon' : h < 21 ? 'Evening' : 'Late night';
 }
 
 export function foodTotals(k) {

@@ -1,4 +1,5 @@
-// ai.js — AI Meal Scan: shrinks your photo, asks Claude for a nutrition estimate, and checks the answer.
+// ai.js — Claude features: meal scan (photo → nutrition estimate + short health note) and the daily food check.
+// Shrinks your photo, holds the instructions sent to Claude, calls the API and checks the answer.
 //
 // Your API key lives only in this phone's storage (under its own name, so it's never in backups).
 // Calls go straight from the phone to the Claude API. Nothing passes through GitHub or any other server.
@@ -75,9 +76,11 @@ Rules:
 - "portion" is short and concrete, like "1 cup", "6 oz", "2 slices". "grams" is your best estimate of the item's weight.
 - "assumptions" is one short sentence on the biggest assumption, like "Assumed 1 tbsp cooking oil".
 - Round calories to whole numbers and grams of macros to one decimal.
+- "health_rating" is how healthy this meal is overall: "healthy", "mixed" or "unhealthy".
+- "health_note" is a quick take in 1–2 short, friendly sentences (under 35 words): what's good about it and, if it helps, one simple swap or addition. No lecturing.
 
 Reply with JSON only, no other text, in exactly this shape:
-{"items":[{"name":"","portion":"","grams":0,"calories":0,"protein_g":0,"carbs_g":0,"fat_g":0}],"confidence":"high|medium|low","assumptions":"","needs_more_info":""}`;
+{"items":[{"name":"","portion":"","grams":0,"calories":0,"protein_g":0,"carbs_g":0,"fat_g":0}],"confidence":"high|medium|low","assumptions":"","needs_more_info":"","health_rating":"healthy|mixed|unhealthy","health_note":""}`;
 
 const ITEM_SCHEMA = {
   type: 'object',
@@ -102,9 +105,13 @@ const SCHEMA = {
     confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
     assumptions: { type: 'string' },
     needs_more_info: { type: 'string' },
+    health_rating: { type: 'string', enum: ['healthy', 'mixed', 'unhealthy'] },
+    health_note: { type: 'string' },
   },
-  required: ['items', 'confidence', 'assumptions', 'needs_more_info'],
+  required: ['items', 'confidence', 'assumptions', 'needs_more_info', 'health_rating', 'health_note'],
 };
+
+const RATINGS = ['healthy', 'mixed', 'unhealthy'];
 
 /* ---------- Talking to the API ---------- */
 
@@ -136,7 +143,7 @@ async function post(body, key, signal) {
   if (!res.ok) {
     const msg = (data && data.error && data.error.message) || '';
     if (res.status === 401 || res.status === 403) {
-      throw new AIError('key', 'Your API key didn’t work. Check it in Settings › AI meal scan.', res.status);
+      throw new AIError('key', 'Your API key didn’t work. Check it in Settings › AI.', res.status);
     }
     if (/credit balance/i.test(msg)) {
       throw new AIError('credits', 'Your Claude API credits have run out. Add more in the Claude Console.', res.status);
@@ -157,7 +164,7 @@ export async function testKey(key) {
 }
 
 /** Pull the JSON out of the reply and clean it up. Returns null when it can't be read. */
-export function parseReply(data) {
+export function parseReply(data, clean = normalize) {
   if (!data || !Array.isArray(data.content) || data.stop_reason === 'refusal') return null;
   const text = data.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
   if (!text) return null;
@@ -166,7 +173,7 @@ export function parseReply(data) {
   for (const t of attempts) {
     try { obj = JSON.parse(t); break; } catch (e) { /* try the next way */ }
   }
-  return obj ? normalize(obj) : null;
+  return obj ? clean(obj) : null;
 }
 
 const n = (v) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? x : 0; };
@@ -196,31 +203,33 @@ export function normalize(obj) {
     confidence: ['high', 'medium', 'low'].includes(conf) ? conf : 'medium',
     assumptions: String(obj.assumptions || '').trim(),
     needs_more_info: String(obj.needs_more_info || '').trim(),
+    health_rating: RATINGS.includes(String(obj.health_rating || '').toLowerCase()) ? String(obj.health_rating).toLowerCase() : '',
+    health_note: shortText(obj.health_note, 240),
   };
 }
 
+/** Trim the AI's text and keep it short, ending on a full sentence when it has to be cut. */
+function shortText(v, max) {
+  let t = String(v || '').replace(/\s+/g, ' ').trim();
+  if (t.length <= max) return t;
+  t = t.slice(0, max);
+  const end = Math.max(t.lastIndexOf('. '), t.lastIndexOf('! '));
+  return end > 40 ? t.slice(0, end + 1) : t.replace(/\s+\S*$/, '') + '…';
+}
+
 /**
- * Ask Claude to estimate a meal from a photo (+ optional description).
- * Retries once if the answer isn't valid JSON. Throws AIError when it can't get an answer.
+ * Send one request that should come back as JSON in a fixed shape.
+ * Asks the API to enforce the shape (dropped if it won't accept that), and retries once if the answer can't be read.
  */
-export async function estimateMeal({ base64, desc, signal }) {
+async function askJSON({ system, content, schema, clean, maxTokens, signal }) {
   const key = getKey();
-  if (!key) throw new AIError('key', 'Add your API key in Settings › AI meal scan first.');
-  const content = [
-    { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: base64 } },
-    { type: 'text', text: desc ? `My description: ${desc}` : 'No description. Work from the photo.' },
-  ];
-  let strict = true; // ask the API to enforce the JSON shape; dropped if the API won't accept it
+  if (!key) throw new AIError('key', 'Add your API key in Settings › AI first.');
+  let strict = true;
   let tries = 0;
   while (tries < 2) {
     tries++;
-    const body = {
-      model: model(),
-      max_tokens: 4000,
-      system: SYSTEM,
-      messages: [{ role: 'user', content }],
-    };
-    if (strict) body.output_config = { effort: 'low', format: { type: 'json_schema', schema: SCHEMA } };
+    const body = { model: model(), max_tokens: maxTokens, system, messages: [{ role: 'user', content }] };
+    if (strict) body.output_config = { effort: 'low', format: { type: 'json_schema', schema } };
     let data;
     try {
       data = await post(body, key, signal);
@@ -229,8 +238,71 @@ export async function estimateMeal({ base64, desc, signal }) {
       if (e.kind === 'request' && e.status === 400 && strict) { strict = false; tries--; continue; }
       throw e;
     }
-    const parsed = parseReply(data);
+    const parsed = parseReply(data, clean);
     if (parsed) return parsed;
   }
   throw new AIError('format', 'The AI’s answer couldn’t be read.');
+}
+
+/**
+ * Ask Claude to estimate a meal from a photo (+ optional description), with a short health note.
+ * Retries once if the answer isn't valid JSON. Throws AIError when it can't get an answer.
+ */
+export async function estimateMeal({ base64, desc, signal }) {
+  const content = [
+    { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: base64 } },
+    { type: 'text', text: desc ? `My description: ${desc}` : 'No description. Work from the photo.' },
+  ];
+  return askJSON({ system: SYSTEM, content, schema: SCHEMA, clean: normalize, maxTokens: 4000, signal });
+}
+
+/* ---------- Daily food check ---------- */
+
+const CHECK_SYSTEM = `You look over what someone has eaten today, from their own food log, and say how healthy it looks.
+
+Rules:
+- Judge the overall pattern: protein, fiber, fruit and vegetables, whole vs. heavily processed foods, added sugar, fried food, sugary drinks and alcohol. Calories matter only against their goal.
+- "rating" is "healthy", "mixed" or "unhealthy".
+- "summary" is 1–2 short, friendly sentences (under 40 words). If the day isn't over, talk about it as "so far". Mention a real food from the log.
+- "tip" is one specific, doable suggestion for their next meal or tomorrow (under 20 words), or an empty string if nothing's needed.
+- Be encouraging and honest. Never shame, never mention weight or body image, and don't give medical advice.
+
+Reply with JSON only, in exactly this shape:
+{"rating":"healthy|mixed|unhealthy","summary":"","tip":""}`;
+
+const CHECK_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    rating: { type: 'string', enum: ['healthy', 'mixed', 'unhealthy'] },
+    summary: { type: 'string' },
+    tip: { type: 'string' },
+  },
+  required: ['rating', 'summary', 'tip'],
+};
+
+function cleanCheck(obj) {
+  const rating = String(obj && obj.rating || '').toLowerCase();
+  const summary = shortText(obj && obj.summary, 260);
+  if (!RATINGS.includes(rating) || !summary) return null;
+  return { rating, summary, tip: shortText(obj.tip, 140) };
+}
+
+/**
+ * How healthy today's food looks. `foods` = [{ name, serving, qty, cal, p, c, f, time }].
+ * `dayDone` is false while the day is still going.
+ */
+export async function checkDay({ foods, goals, dayDone, signal }) {
+  const lines = foods.map((e) => {
+    const q = Number(e.qty) || 1;
+    const when = e.time ? new Date(e.time).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '';
+    return `- ${when ? when + ': ' : ''}${e.name} (${q !== 1 ? q + ' × ' : ''}${e.serving || '1 serving'}) — ${Math.round(e.cal * q)} kcal, ${Math.round(e.p * q)} g protein, ${Math.round((e.c || 0) * q)} g carbs, ${Math.round((e.f || 0) * q)} g fat`;
+  }).join('\n');
+  const text = `Goal: ${goals.goalType === 'cut' ? 'lose fat' : goals.goalType === 'bulk' ? 'build muscle' : 'maintain'} — ${goals.calorieGoal} kcal and ${goals.proteinGoal} g protein a day.
+Totals so far: ${Math.round(goals.cal)} kcal, ${Math.round(goals.p)} g protein.
+${dayDone ? 'This day is over.' : `The day isn't over yet (it's ${new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}).`}
+
+Food log:
+${lines}`;
+  return askJSON({ system: CHECK_SYSTEM, content: [{ type: 'text', text }], schema: CHECK_SCHEMA, clean: cleanCheck, maxTokens: 1500, signal });
 }

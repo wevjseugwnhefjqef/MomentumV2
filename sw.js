@@ -1,7 +1,7 @@
 // sw.js — keeps a copy of the app on your phone so it opens instantly and works offline.
 // When you publish an update, change VERSION so phones download the new files.
 
-const VERSION = 'momentum-v1.1.0';
+const VERSION = 'momentum-v1.2.0';
 
 const FILES = [
   './',
@@ -17,6 +17,8 @@ const FILES = [
   'js/ics.js',
   'js/charts.js',
   'js/ai.js',
+  'js/foodcheck.js',
+  'js/bodymap.js',
   'js/views/meal.js',
   'js/views/today.js',
   'js/views/train.js',

@@ -9,6 +9,7 @@ import { prepareImage, estimateMeal, getKey } from '../ai.js';
 import { openAddFood } from './food.js';
 
 const EATEN = [[1, 'All'], [0.5, 'Half'], [0.2, 'A few bites']];
+const HEALTH_WORD = { healthy: 'Healthy choice', mixed: 'Mixed', unhealthy: 'On the less healthy side' };
 const CONF = { high: ['High', 'green'], medium: ['Medium', 'amber'], low: ['Low', 'red'] };
 
 /** Everything about the meal being scanned. Cleared when the sheet closes. */
@@ -79,7 +80,7 @@ function mealSheet() {
     <div class="field"><span class="label">How much did you eat?</span>${eatenChips()}</div>
     ${hasKey
       ? `<button class="btn" data-act="meal-estimate">${I.sparkle}Estimate</button>`
-      : `<div class="note">AI estimates need your Claude API key. Add it once in Settings › AI meal scan.</div>
+      : `<div class="note">AI estimates need your Claude API key. Add it once in Settings › AI.</div>
          <button class="btn" data-act="meal-go-settings">Add my API key</button>`}
     <button class="link center" data-act="meal-manual">Enter it myself instead</button>
   </div>`;
@@ -130,6 +131,9 @@ function resultView() {
       </div>
       ${meal.assumptions ? `<p class="small">${esc(meal.assumptions)}</p>` : ''}
     </section>
+    ${meal.healthNote ? `<div class="ai-note" aria-label="Health check">
+      <span class="row gap8">${meal.health ? `<i class="health-dot health-${meal.health}"></i><span class="t-title health-word ${meal.health}">${esc(HEALTH_WORD[meal.health])}</span>` : `<span class="t-title">Health check</span>`}</span>
+      <span class="body-text">${esc(meal.healthNote)}</span></div>` : ''}
     ${meal.needsMore ? `<div class="note warn"><span>${esc(meal.needsMore)}</span>
       <button class="pill ghost" data-act="meal-more-info">Add details and try again</button></div>` : ''}
     <div class="field"><span class="label">How much did you eat?</span>${eatenChips()}</div>
@@ -188,6 +192,7 @@ async function run() {
     }
     Object.assign(mine, {
       items: r.items, confidence: r.confidence, assumptions: r.assumptions, needsMore: r.needs_more_info,
+      health: r.health_rating, healthNote: r.health_note,
       slider: 1, editing: null, step: 'result',
     });
     if (!mine.name) mine.name = defaultName();
@@ -300,6 +305,7 @@ on({
     state.foodLog.push({
       id: uid(), date: meal.date, time: Date.now(), name, serving, cal, p, c, f: fat, qty: 1, foodId,
       items, thumb: meal.img.thumb, source: 'ai', confidence: meal.confidence,
+      health: meal.health || undefined, healthNote: meal.healthNote || undefined,
     });
     closeSheet();
     commit();

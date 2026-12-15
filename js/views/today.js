@@ -18,27 +18,28 @@ export function renderToday() {
   const hr = new Date().getHours();
   const part = hr < 5 ? 'evening' : hr < 12 ? 'morning' : hr < 17 ? 'afternoon' : 'evening';
   const name = state.settings.name.trim();
-  return `<div class="stack">
-    <header class="row between">
+  return `<div class="page">
+    <header class="page-head">
       <div class="col">
         ${isToday
-          ? `<span class="sub">${esc(fmtLong(t))}</span><h1 class="h1">Good ${part}${name ? `, ${esc(name)}` : ''}</h1>`
-          : `<button class="link sub" data-act="pick-day" data-date="${t}">${I.chevL}Back to today</button><h1 class="h1">${esc(fmtLong(sel))}</h1>`}
+          ? `<span class="greet">Good ${part}${name ? `, ${esc(name)}` : ''}</span>`
+          : `<button class="link sub" data-act="pick-day" data-date="${t}">${I.chevL}Back to today</button>`}
+        <h1 class="h1">${esc(fmtLong(sel))}</h1>
       </div>
-      <div class="row gap8">
-        <button class="icon-btn" data-act="open-calendar" aria-label="Open calendar">${I.calendar}</button>
-        <button class="icon-btn" data-act="open-settings" aria-label="Settings">${I.gear}</button>
+      <div class="head-btns">
+        <button class="icon-btn plain" data-act="open-calendar" aria-label="Open calendar">${I.calendar}</button>
+        <button class="icon-btn plain" data-act="open-settings" aria-label="Settings">${I.gear}</button>
       </div>
     </header>
+    ${weekStrip(sel, t)}
     ${installHint()}
     ${isToday && weekday(t) === 0 ? `<button class="card tint row between recap-banner" data-act="goto-recap">
         <span class="col"><span class="eyebrow">It's Sunday</span><span class="h2">Your weekly recap is ready</span></span>
         <span class="round-btn">${I.arrowR}</span></button>` : ''}
-    ${weekStrip(sel, t)}
     ${agendaCard(sel)}
     ${habitsCard(sel)}
-    ${noteCard(sel)}
     ${foodCard(sel)}
+    ${noteCard(sel)}
   </div>`;
 }
 
@@ -82,20 +83,20 @@ export function agendaCard(sel, { title = 'Tasks' } = {}) {
   const rows = [];
   if (shift) {
     rows.push(`<div class="agenda-row"><span class="stripe" style="background:var(--amber)"></span>
-      <span class="col grow"><span class="t-title">Work shift</span><span class="t-meta">${fmtTime(shift.start)} – ${fmtTime(shift.end)}</span></span></div>`);
+      <span class="col grow"><span class="t-title">Work shift</span></span><span class="row-time">${fmtTime(shift.start)} – ${fmtTime(shift.end)}</span></div>`);
   }
   for (const w of wos) {
     rows.push(`<button class="agenda-row as-btn" data-act="view-workout" data-id="${w.id}">
-      <span class="check on" aria-hidden="true">${I.check}</span>
-      <span class="col grow"><span class="t-title">${esc(w.name)}</span><span class="t-meta">Workout · ${plural(w.entries.length, 'exercise')}</span></span></button>`);
+      <span class="check sm on" aria-hidden="true">${I.check}</span>
+      <span class="col grow left"><span class="t-title">${esc(w.name)}</span><span class="t-meta">Workout · ${plural(w.entries.length, 'exercise')}</span></span></button>`);
   }
   for (const task of tasks) rows.push(taskRow(task, sel));
-  return `<section class="card" aria-label="${esc(title)}">
-    <div class="row between card-head">
-      <div class="row gap8 baseline"><h2 class="h2">${esc(title)}</h2>${tasks.length ? `<span class="sub">${done} of ${tasks.length} done</span>` : ''}</div>
-      <button class="pill" data-act="new-task" data-date="${sel}">${I.plus}Add</button>
+  return `<section class="sec" aria-label="${esc(title)}">
+    <div class="sec-head">
+      <div class="row gap8 baseline min0"><h2 class="h2">${esc(title)}</h2>${tasks.length ? `<span class="sub">${done} of ${tasks.length} done</span>` : ''}</div>
+      <button class="add-round" data-act="new-task" data-date="${sel}" aria-label="Add a task">${I.plus}</button>
     </div>
-    ${rows.length ? `<div class="list">${rows.join('')}</div>` : `<p class="empty">Nothing planned. Tap Add to plan your day.</p>`}
+    ${rows.length ? `<div class="card list list-card">${rows.join('')}</div>` : `<button class="card as-btn empty-card" data-act="new-task" data-date="${sel}"><span class="empty">Nothing planned. Tap + to add a task.</span></button>`}
   </section>`;
 }
 
@@ -103,17 +104,16 @@ function taskRow(t, k) {
   const done = L.isDone(t, k);
   const late = L.isOverdue(t, k);
   const meta = [];
-  if (t.time) meta.push(fmtTime(t.time));
   if (t.repeat !== 'none') meta.push(L.REPEATS[t.repeat]);
   if (t.remind !== 'none' && t.remind != null && !done) meta.push(t.remind === 0 ? 'Reminder on' : `Reminds ${L.REMINDS[t.remind].toLowerCase()}`);
   const list = LISTS[t.list] || LISTS.personal;
   return `<div class="agenda-row ${done ? 'done' : ''}">
-    <button class="check ${done ? 'on' : ''}" data-act="toggle-task" data-id="${t.id}" data-date="${k}" aria-pressed="${done}" aria-label="${done ? 'Mark not done' : 'Mark done'}: ${esc(t.title)}">${done ? I.check : ''}</button>
-    <button class="col grow as-btn left" data-act="edit-task" data-id="${t.id}">
-      <span class="t-title">${esc(t.title)}</span>
-      ${meta.length ? `<span class="t-meta ${late ? 'late' : ''}">${t.remind !== 'none' && !done ? I.bell : ''}${late ? 'Overdue · ' : ''}${esc(meta.join(' · '))}</span>` : ''}
+    <button class="check sm ${done ? 'on' : ''}" data-act="toggle-task" data-id="${t.id}" data-date="${k}" aria-pressed="${done}" aria-label="${done ? 'Mark not done' : 'Mark done'}: ${esc(t.title)}" style="${done ? '' : `border-color:${list.color}`}">${done ? I.check : ''}</button>
+    <button class="col grow as-btn left min0" data-act="edit-task" data-id="${t.id}">
+      <span class="t-title clamp2">${esc(t.title)}</span>
+      ${meta.length || late ? `<span class="t-meta ${late ? 'late' : ''}">${t.remind !== 'none' && !done ? I.bell : ''}${late ? 'Overdue' + (meta.length ? ' · ' : '') : ''}${esc(meta.join(' · '))}</span>` : ''}
     </button>
-    <span class="list-dot" style="background:${list.color}" title="${list.label}"></span>
+    ${t.time ? `<span class="row-time">${fmtTime(t.time)}</span>` : ''}
   </div>`;
 }
 
@@ -124,21 +124,22 @@ function habitsCard(k) {
   const s = state.settings;
   const streak = L.habitStreak();
   const suppsDone = s.supplements.filter((x) => h.supps.includes(x)).length;
-  return `<section class="card" aria-label="Habits">
-    <div class="row between card-head"><h2 class="h2">Habits</h2>
+  const thin = (pct, color) => `<span class="thin-bar"><i style="width:${Math.round(Math.min(1, Math.max(0, pct)) * 100)}%;background:${color}"></i></span>`;
+  return `<section class="sec" aria-label="Habits">
+    <div class="sec-head"><h2 class="h2">Habits</h2>
       <span class="sub ${streak ? 'amber' : ''}">${streak ? `${I.flame}${streak}-day streak` : 'Finish all three to start a streak'}</span></div>
     <div class="grid3">
-      <div class="habit">
-        <button class="habit-main" data-act="water" data-d="1" data-date="${k}" aria-label="Add a cup of water. ${h.water} of ${s.waterTarget} cups">
-          ${ring(h.water / s.waterTarget, 32, 4, 'var(--blue)')}<span class="col"><span class="h-name">Water</span><span class="h-val">${h.water} / ${s.waterTarget}</span></span>
-        </button>
-        <button class="habit-minus" data-act="water" data-d="-1" data-date="${k}" aria-label="Remove a cup of water">${I.minus}</button>
-      </div>
-      <button class="habit habit-main" data-act="sleep-edit" data-date="${k}" aria-label="Log sleep">
-        ${ring(h.sleep != null ? h.sleep / s.sleepTarget : 0, 32, 4, 'var(--accent)')}<span class="col"><span class="h-name">Sleep</span><span class="h-val">${h.sleep != null ? `${num(h.sleep, 1)} h` : 'Log'}</span></span>
+      <button class="habit" data-act="water" data-d="1" data-date="${k}" aria-label="Add a cup of water. ${h.water} of ${s.waterTarget} cups so far">
+        <span class="habit-top"><span class="blue">${I.water}</span><span class="h-name">Water</span></span>
+        <span class="h-val">${h.water} of ${s.waterTarget} cups</span>${thin(h.water / s.waterTarget, 'var(--blue)')}
       </button>
-      <button class="habit habit-main" data-act="supps-edit" data-date="${k}" aria-label="Check off supplements">
-        ${ring(s.supplements.length ? suppsDone / s.supplements.length : 0, 32, 4, 'var(--green-text)')}<span class="col"><span class="h-name">Supps</span><span class="h-val">${suppsDone} / ${s.supplements.length}</span></span>
+      <button class="habit" data-act="sleep-edit" data-date="${k}" aria-label="Log sleep">
+        <span class="habit-top"><span style="color:var(--accent)">${I.moon}</span><span class="h-name">Sleep</span></span>
+        <span class="h-val">${h.sleep != null ? `${num(h.sleep, 1)} hours` : 'Tap to log'}</span>${thin(h.sleep != null ? h.sleep / s.sleepTarget : 0, 'var(--accent)')}
+      </button>
+      <button class="habit" data-act="supps-edit" data-date="${k}" aria-label="Check off supplements">
+        <span class="habit-top"><span class="green">${I.pill}</span><span class="h-name">Supps</span></span>
+        <span class="h-val">${suppsDone} of ${s.supplements.length} taken</span>${thin(s.supplements.length ? suppsDone / s.supplements.length : 0, 'var(--green-text)')}
       </button>
     </div>
   </section>`;
@@ -147,10 +148,8 @@ function habitsCard(k) {
 /* ---------- Daily note ---------- */
 
 function noteCard(k) {
-  return `<section class="card" aria-label="Daily note">
-    <label class="h2 card-head block" for="note-${k}">Daily note</label>
-    <textarea id="note-${k}" class="input" rows="2" data-in="journal" data-date="${k}" placeholder="How did today go?">${esc(state.journal[k] || '')}</textarea>
-  </section>`;
+  return `<label class="note-line" for="note-${k}">${I.note}
+    <input id="note-${k}" data-in="journal" data-date="${k}" value="${esc(state.journal[k] || '')}" placeholder="Add a note about today" aria-label="Daily note" enterkeyhint="done" autocomplete="off"></label>`;
 }
 
 /* ---------- Food summary ---------- */
@@ -158,9 +157,13 @@ function noteCard(k) {
 function foodCard(k) {
   const f = L.foodTotals(k);
   const s = state.settings;
-  return `<button class="card grid2 food-glance" data-act="goto-food" data-date="${k}" aria-label="Open food log">
-    <span class="col gap6"><span class="row between"><span class="small strong">Calories</span><span class="num-sm">${num(f.cal)} / ${num(s.calorieGoal)}</span></span>${bar(f.cal / s.calorieGoal)}</span>
-    <span class="col gap6"><span class="row between"><span class="small strong">Protein</span><span class="num-sm">${num(f.p)} / ${num(s.proteinGoal)} g</span></span>${bar(f.p / s.proteinGoal, 'var(--blue)')}</span>
+  const pct = Math.min(1, f.cal / (s.calorieGoal || 1));
+  const check = state.foodChecks && state.foodChecks[k];
+  const fresh = check && check.sig === L.foodSignature(k);
+  return `<button class="card food-line" data-act="goto-food" data-date="${k}" aria-label="Open food log">
+    <span class="row between baseline gap8"><span class="t-title">Food</span><span class="num-sm soft">${num(f.cal)} / ${num(s.calorieGoal)} kcal · ${num(f.p)} g protein</span></span>
+    <span class="split-bar" aria-hidden="true"><i style="flex:${Math.max(pct, 0.001)};background:var(--accent)"></i><i style="flex:${Math.max(1 - pct, 0.001)};background:var(--raised)"></i></span>
+    ${fresh ? `<span class="health-pill"><i class="health-dot health-${check.rating}"></i>${esc(L.HEALTH_LABEL[check.rating])} so far</span>` : ''}
   </button>`;
 }
 
@@ -304,8 +307,10 @@ on({
   // Habits
   water: (el) => {
     const h = L.ensureHabit(el.dataset.date);
-    h.water = Math.max(0, (h.water || 0) + Number(el.dataset.d));
+    const d = Number(el.dataset.d);
+    h.water = Math.max(0, (h.water || 0) + d);
     commit();
+    if (d > 0) toast(`Water: ${h.water} of ${state.settings.waterTarget} cups`, 3500, { label: 'Undo', act: 'water', data: { d: '-1', date: el.dataset.date } });
   },
   'sleep-edit': (el) => openSleepSheet(el.dataset.date),
   'supps-edit': (el) => openSuppsSheet(el.dataset.date),
